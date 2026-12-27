@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Estoque CD Livramento e Unidades</title>
+  <style>
+    :root{--bg:#f5f6f4;--card:#fff;--tx:#17201c;--mu:#66736c;--ln:#dde2de;--ac:#0f6b4f;--bad:#b3372b;color-scheme:light dark}
+    @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111513;--card:#1a201d;--tx:#e6ece8;--mu:#93a199;--ln:#2c3631;--ac:#4cc39b;--bad:#ff8b7d}}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,sans-serif}
+    main{max-width:820px;margin:auto;padding:16px}
+    h1{font-size:20px;margin:0 0 6px}
+    button,select,input,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--ln);border-radius:8px;padding:8px 10px}
+    button{cursor:pointer}.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+    select,textarea{width:100%}
+    .it{background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:10px;margin:8px 0}
+    .r{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+    input[type=number]{width:100px} input[type=search]{min-width:220px;flex:1}
+    .mu{color:var(--mu);font-size:13px}.bad{color:var(--bad);font-weight:600}
+    .box{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:16px;margin:16px 0}
+    footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--ln);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Estoque · CD Livramento e Unidades</h1>
+  <div class="mu" id="msg">Configure o Supabase para entrar.</div>
+
+  <section id="authBox" class="box">
+    <strong>Entrar no almoxarifado</strong>
+    <div class="r">
+      <input id="email" type="email" placeholder="seu.email@empresa.com" autocomplete="username">
+      <input id="password" type="password" placeholder="Senha" autocomplete="current-password">
+      <button id="loginBtn" class="on">Entrar</button>
+    </div>
+  </section>
+
+  <section id="appBox" hidden>
+    <div class="r">
+      <button id="tu" class="on">Unidades</button>
+      <button id="tc">CD Livramento</button>
+      <button id="syncSheetBtn">Atualizar da planilha</button>
+      <span class="mu" id="userInfo"></span>
+      <button id="logoutBtn">Sair</button>
+    </div>
+
+    <div id="u">
+      <p><select id="city"></select></p>
+      <div class="mu" id="info"></div>
+    </div>
+
+    <div class="r">
+      <input id="search" type="search" placeholder="Buscar por código ou nome do item…">
+      <label id="fl"><input type="checkbox" id="low" checked> só em baixa</label>
+      <label id="fmiss"><input type="checkbox" id="miss"> falta no CD</label>
+    </div>
+
+    <p><textarea id="erp" rows="3" placeholder="Cole aqui a tabela copiada da tela do ERP (Código, Produto, LC, UN, Disponível)"></textarea></p>
+
+    <div class="r">
+      <button id="imp">Importar saldo</button>
+      <button id="send">Confirmar envio dos separados</button>
+      <button id="pdf">Relatório PDF</button>
+      <button id="clr">Apagar saldos da cidade</button>
+    </div>
+
+    <div id="list"></div>
+
+    <div class="box">
+      <strong>Últimas movimentações</strong>
+      <div id="log" class="mu">Carregando…</div>
+    </div>
+  </section>
+
+  <footer>
+    <span class="mu">Desenvolvido por <strong>Kristoffer Andryo Pampim Coitinho</strong> · Santana do Livramento</span>
+    <span class="mu" id="syncNote">Planilha: sincronização manual (clique em "Atualizar da planilha")</span>
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+<script>
+// 1) Dados do projeto no Supabase
+const SUPABASE_URL = 'https://bhcvaqlkvomlhsbutvpt.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJoY3ZhcWxrdm9tbGhzYnV0dnB0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwNDU4NTcsImV4cCI6MjExMzYyMTg1N30.DSxUBqH3FPXIjsGxAp7Rjb4aiB9lpuQEPrrvU_Mkpi8';
+
+// 2) Planilha Google Sheets (GIDs configurados)
+const SHEET_ID = '1m0mTA_a5nn_m_TD5fmtB8ERLOt8oCGP0QM4elHHxyzk';
+const SHEET_GIDS = {
+  op: '1966079843',     // Estoque mínimo Técnicos Operação
+  inf: '14358297',      // Estoque mínimo - Infra
+  cd: '1154500537',     // Estoque CD Livramento
+  cities: '1299644930'  // Unidades
+};
+
+// Snapshot inicial mantido do arquivo original
+const D = {
+  op: [["2293",100],["2294",100],["1077",100],["1745",12],["1076",2],["2043",10],["1506",30],["1048",12],["2210",30],["7",305],["12",2000],["1927",2],["1237",100],["2044",30],["1050",30],["1051",2],["1931",2],["2045",200],["1080",40],["1915",30],["7192",10],["2046",12],["1079",2],["1307",4],["4505",10]],
+  names: {"2293":"ABRACADEIRA DE FIXACAO 20CM X 3,70MM - PRETA","2294":"ABRACADEIRA DE FIXACAO 28CM X 4,80MM - PRETA","1077":"ALCA PRE FORMADA PARA DROP - FIO FE 80/100/160 420MM BIT 1,85MM","1745":"ALINHADOR OPTICO APC SIMPLEX","1076":"ARAME DE ESPINAR ISOLADO METALICO FEI125V 105M","2043":"BUCHA DE PAREDE 10mm","1506":"BUCHA DE PAREDE 6MM","1048":"BUCHA DE PAREDE 8MM","2210":"BUCHA DE PASSAGEM / FTB","7":"CABO LAN PRETO","12":"CABO ÓPTICO (DROP)","1927":"CAIXA ORGANIZADORA 20 LITROS","1237":"CONECTOR FAST SC/APC","2044":"CONECTOR RJ45 INTELBRAS INCOLOR","1050":"FECHO DENTADO INOX 3/4","1051":"FITA DE ACO INOX 430 LAMINADO A FRIO LISA 3/4 - 05 MM X 25MTS","1931":"FITA ISOLANTE PRETA 20M X 19 MM","2045":"FIXA FIO PRETO UNIDADE","1080":"ISOLADOR 4 VIAS","1915":"PARAFUSO PHILIPS 6MM","7192":"PARAFUSO SEXTAVADO ROSCA SOBERBA","2046":"PITÃO 8 mm UNIDADE","1079":"PLACA IDENTIFICADORA DE CABO OPTICO - OSIRNET","1307":"PROTETOR DE EMENDA","4505":"SUPORTE ORGANIZADOR DE ROTEADOR - OSIRNET"},
+  cd: {"1266":["ALÇA PREF. P/ ANCORAGEM 6,80 - 7,40MM VÃO 80 - AMARELA",27,"UN"],"2293":["ABRACADEIRA DE FIXACAO 20CM X 3,70MM - PRETA",2457,"UN"],"2045":["FIXA FIO PRETO UNIDADE",360,"UN"],"1076":["ARAME DE ESPINAR ISOLADO METALICO FEI125V 105M",15,"UN"],"2210":["BUCHA DE PASSAGEM / FTB",441,"UN"],"1927":["CAIXA ORGANIZADORA 20 LITROS (CAIXA BOX)",17,"UN"],"1307":["PROTETOR DE EMENDA",114,"UN"],"1077":["ALCA PRE FORMADA PARA DROP - FIO FE 80/100/160 420MM BIT 1,85MM",4469,"UN"],"12":["CABO ÓPTICO (DROP)",71477,"MTS"],"1080":["ISOLADOR 4 VIAS",1810,"UN"],"1237":["CONECTOR FAST SC/APC",4009,"UN"],"1506":["BUCHA DE PAREDE 6MM",1227,"UN"],"2044":["CONECTOR RJ45 INTELBRAS INCOLOR",166,"UN"],"2294":["ABRACADEIRA DE FIXACAO 28CM X 4,80MM - PRETA",2850,"U"],"1745":["ALINHADOR OPTICO APC SIMPLEX",943,"UN"],"4505":["SUPORTE ORGANIZADOR DE ROTEADOR - OSIRNET",11,"UN"],"1051":["FITA DE ACO INOX 430 LAMINADO A FRIO LISA 3/4 - 05 MM X 25MTS",24,"UN"]},
+  cities: [["Santana do Livramento",11,3],["Quaraí",2,0],["Dom Pedrito",3,0],["Bagé",6,3],["Candiota",1,0],["Alegrete",5,1],["Rosário",2,0],["Manoel Viana",1,0],["São Francisco",1,0],["Teutônia",3,1],["Estrela",1,0]],
+  inf: {}
+};
+
+const $ = id => document.getElementById(id);
+const sb = (SUPABASE_URL.includes('SEU-PROJETO')) ? null : window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let S = {}, tab = 'u', user = null, armed = false, wipe = '', syncing = false;
+const ORIG = D.cities.map(c => c[0]);
+
+function fill(){
+  const prev = $('city').selectedOptions[0]?.text;
+  $('city').length = 0;
+  D.cities.forEach((c, i) => $('city').add(new Option(c[0], i)));
+  const idx = D.cities.findIndex(c => c[0] === prev);
+  if (idx >= 0) $('city').value = idx;
+}
+fill();
+
+const slug = n => 'c-' + n.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').toLowerCase();
+const key = () => {
+  if (tab !== 'u') return 'cd';
+  const name = D.cities[$('city').value][0];
+  const k = slug(name), old = 'c' + ORIG.indexOf(name);
+  if (!S[k] && S[old]) S[k] = S[old];
+  return k;
+};
+const doc = k => S[k] || (S[k] = { q: {}, ok: {} });
+const cdQ = id => doc('cd').q[id] ?? D.cd[id]?.[1] ?? null;
+
+function calc(id, w){
+  const c = D.cities[$('city').value];
+  const min = Math.ceil((w * c[1] + (D.inf?.[id] || 0) * c[2]) * 4);
+  const s = doc(key()).q[id];
+  return { min, s, sep: s == null ? null : Math.max(0, min - s) };
+}
+
+function itemName(id){
+  return (D.cd[id]?.[0] || D.names[id] || '').trim();
+}
+
+function compareByName(aId, bId){
+  return itemName(aId).localeCompare(itemName(bId), 'pt-BR', { sensitivity: 'base' });
+}
+
+function parseCSV(text){
+  return text.split(/\r?\n/).filter(l => l.trim()).map(line => {
+    const out = [];
+    let cur = '', inQ = false;
+    for (let i = 0; i < line.length; i++){
+      const ch = line[i];
+      if (ch === '"' && line[i + 1] === '"'){ cur += '"'; i++; }
+      else if (ch === '"') inQ = !inQ;
+      else if (ch === ',' && !inQ){ out.push(cur.trim()); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  });
+}
+
+async function fetchTab(gid){
+  if (!gid) return null;
+  const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${gid}&t=${Date.now()}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Falha ao ler aba gid=${gid} (verifique compartilhamento/publicação).`);
+  return parseCSV(await res.text());
+}
+
+function parseNum(v){
+  if (v == null || v === '') return 0;
+  const m = String(v).replace(/\s+/g, '').replace(/\./g, '').replace(',', '.').match(/-?\d+(?:\.\d+)?/);
+  return m ? +m[0] : 0;
+}
+
+function parseQtyUnit(v){
+  const s = String(v || '').trim();
+  const m = s.match(/^(-?[\d.,]+)\s*(.*)$/);
+  if (!m) return [0, 'UN'];
+  return [parseNum(m[1]), (m[2] || 'UN').trim().toUpperCase()];
+}
+
+function findValueCol(row){
+  for (let i = row.length - 1; i >= 2; i--){
+    if (String(row[i] || '').trim() !== '') return row[i];
+  }
+  return '';
+}
+
+async function syncFromSheets(){
+  if (syncing) return;
+  syncing = true;
+  const btn = $('syncSheetBtn');
+  const prevLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Sincronizando…';
+  $('msg').textContent = 'Buscando dados atualizados da planilha…';
+
+  try {
+    const [opRows, infRows, cdRows, cityRows] = await Promise.all([
+      fetchTab(SHEET_GIDS.op),
+      fetchTab(SHEET_GIDS.inf),
+      fetchTab(SHEET_GIDS.cd),
+      fetchTab(SHEET_GIDS.cities)
+    ]);
+
+    let updatedParts = [];
+
+    if (opRows && opRows.length > 1){
+      const newOp = [];
+      for (let i = 1; i < opRows.length; i++){
+        const row = opRows[i];
+        const idRaw = (row[0] || '').trim();
+        if (!/^\d+$/.test(idRaw)) continue;
+        const id = String(+idRaw);
+        const nome = (row[1] || '').trim();
+        const val = parseNum(row[4] ?? findValueCol(row));
+        newOp.push([id, val]);
+        if (nome) D.names[id] = nome;
+      }
+      if (newOp.length){ D.op = newOp; updatedParts.push(`op(${newOp.length})`); }
+    }
+
+    if (infRows && infRows.length > 1){
+      const newInf = {};
+      for (let i = 1; i < infRows.length; i++){
+        const row = infRows[i];
+        const idRaw = (row[0] || '').trim();
+        if (!/^\d+$/.test(idRaw)) continue;
+        const id = String(+idRaw);
+        const nome = (row[1] || '').trim();
+        const val = parseNum(row[4] ?? findValueCol(row));
+        newInf[id] = val;
+        if (nome && !D.names[id]) D.names[id] = nome;
+      }
+      if (Object.keys(newInf).length){ D.inf = newInf; updatedParts.push(`infra(${Object.keys(newInf).length})`); }
+    }
+
+    if (cdRows && cdRows.length > 1){
+      const newCd = {};
+      for (let i = 1; i < cdRows.length; i++){
+        const row = cdRows[i];
+        const idRaw = (row[0] || '').trim();
+        if (!/^\d+$/.test(idRaw)) continue;
+        const id = String(+idRaw);
+        const nome = (row[1] || '').trim();
+        const rawSaldo = (row[4] ?? findValueCol(row));
+        const [qtd, un] = parseQtyUnit(rawSaldo);
+        newCd[id] = [nome || D.names[id] || '', qtd, un];
+        if (nome && !D.names[id]) D.names[id] = nome;
+      }
+      if (Object.keys(newCd).length){ D.cd = newCd; updatedParts.push(`cd(${Object.keys(newCd).length})`); }
+    }
+
+    if (cityRows && cityRows.length > 1){
+      const newCities = [];
+      for (let i = 1; i < cityRows.length; i++){
+        const row = cityRows[i];
+        const nome = (row[0] || '').trim();
+        if (!nome || /^cidades?:?$/i.test(nome)) continue;
+        newCities.push([nome, parseNum(row[1]), parseNum(row[2])]);
+      }
+      if (newCities.length){ D.cities = newCities; fill(); updatedParts.push(`unidades(${newCities.length})`); }
+    }
+
+    const hora = new Date().toLocaleTimeString('pt-BR');
+    $('syncNote').textContent = `Planilha sincronizada às ${hora} · ${updatedParts.join(', ')}`;
+    $('msg').textContent = 'Dados atualizados da planilha.';
+    if (user) await registrarMov('sync_planilha', 'sheets', updatedParts.join(', '));
+    draw();
+  } catch (e){
+    $('syncNote').textContent = 'Planilha: erro na sincronização';
+    $('msg').textContent = e.message || 'Erro ao atualizar da planilha.';
+  } finally {
+    syncing = false;
+    btn.disabled = false;
+    btn.textContent = prevLabel;
+  }
+}
+
+async function save(k){
+  if (!sb || !user) return;
+  const { error } = await sb.from('estado').upsert({ chave: k, dados: doc(k), atualizado_em: new Date().toISOString() });
+  $('msg').textContent = error ? 'Erro ao salvar no Supabase.' : 'Salvo na nuvem.';
+}
+
+async function registrarMov(tipo, chave, detalhes){
+  if (!sb || !user) return;
+  await sb.from('movimentacoes').insert({ tipo, chave, usuario_email: user.email, detalhes });
+  loadLogs();
+}
+
+async function loadAll(){
+  if (!sb) return;
+  const { data } = await sb.from('estado').select('chave, dados');
+  (data || []).forEach(row => { S[row.chave] = row.dados || { q: {}, ok: {} }; });
+  await loadLogs();
+  draw();
+}
+
+async function loadLogs(){
+  if (!sb) return;
+  const { data } = await sb.from('movimentacoes').select('criado_em, tipo, chave, usuario_email, detalhes').order('criado_em', { ascending: false }).limit(12);
+  $('log').innerHTML = (data && data.length)
+    ? data.map(m => `<div>${new Date(m.criado_em).toLocaleString('pt-BR')} · <strong>${m.usuario_email}</strong> · ${m.tipo} (${m.chave}) ${m.detalhes || ''}</div>`).join('')
+    : 'Nenhuma movimentação registrada ainda.';
+}
+
+function el(t, txt, cls){ const e = document.createElement(t); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; }
+
+function draw(){
+  const u = tab === 'u', L = $('list');
+  L.textContent = '';
+  $('u').hidden = !u;
+  $('send').hidden = $('fl').hidden = $('fmiss').hidden = $('pdf').hidden = $('clr').hidden = !u;
+  $('tu').className = u ? 'on' : '';
+  $('tc').className = u ? '' : 'on';
+
+  const c = D.cities[$('city').value];
+  $('info').textContent = `${c[1]} técnico(s) de operação · ${c[2]} infra`;
+
+  const qSearch = ($('search').value || '').trim().toLowerCase();
+  const items = (u ? [...D.op] : Object.keys(D.cd).map(id => [id]))
+    .sort((a, b) => compareByName(a[0], b[0]));
+
+  for (const [id, w] of items){
+    const name = itemName(id);
+    if (qSearch && !id.toLowerCase().includes(qSearch) && !name.toLowerCase().includes(qSearch)) continue;
+    const x = u ? calc(id, w) : null;
+    const cd = cdQ(id);
+    if (u && $('low').checked && x.sep === 0) continue;
+    if (u && $('miss').checked && (!x.sep || (cd != null && cd >= x.sep))) continue;
+
+    const d = el('div', null, 'it'), r = el('div', null, 'r'), inp = el('input');
+    d.append(el('div', `${id} · ${name}`), r);
+    inp.type = 'number'; inp.min = 0; inp.disabled = !user;
+    inp.value = (u ? x.s : cdQ(id)) ?? ''; inp.placeholder = 'saldo';
+    inp.onchange = async () => {
+      const q = doc(key()).q;
+      if (inp.value === '') delete q[id]; else q[id] = Math.max(0, +inp.value);
+      delete doc(key()).ok[id];
+      await save(key());
+      draw();
+    };
+    r.append(el('span','Saldo','mu'), inp, el('span', D.cd[id]?.[2] || '', 'mu'));
+    if (u){
+      r.append(
+        el('span', `Mín. 4 semanas: ${x.min}`, 'mu'),
+        el('span', x.sep == null ? 'Informe o saldo' : x.sep ? `Separar: ${x.sep}` : 'OK', x.sep ? 'bad' : 'mu'),
+        el('span', cd == null ? 'Não consta no CD' : `CD: ${cd}`, cd == null || cd < x.sep ? 'bad' : 'mu')
+      );
+      if (x.sep){
+        const ok = doc(key()).ok[id];
+        const b = el('button', ok ? '✓ Separado' : 'Pendente', ok ? 'on' : '');
+        b.disabled = !user || !cd;
+        b.onclick = async () => { doc(key()).ok[id] = !ok; await save(key()); draw(); };
+        r.append(b);
+      }
+    }
+    L.append(d);
+  }
+  if (!L.children.length) L.append(el('p', 'Nenhum item corresponde aos filtros.', 'mu'));
+}
+
+$('syncSheetBtn').onclick = syncFromSheets;
+
+$('imp').onclick = async () => {
+  if (!user) return;
+  const k = key(), o = doc(k); let n = 0, bad = 0;
+  const t = $('erp').value;
+  let found = [...t.matchAll(/(?:^|\n)[ \t]*(\d{4,5})\s+[\s\S]*?\s\d\d\.\d\.\d\d\s+(-?[\d.]+(?:,\d+)?)/g)];
+  if (!found.length) found = [...t.matchAll(/^[ \t]*(\d+)\b.*?[ \t;|]([\d.]+(?:,\d+)?)[ \t]*[A-ZÇ.]*[ \t\r]*$/gim)];
+  for (const m of found){
+    const id = String(+m[1]);
+    if (D.cd[id] || D.names[id]){ o.q[id] = +m[2].replace(/\./g,'').replace(',','.'); delete o.ok[id]; n++; }
+    else bad++;
+  }
+  if (n){ await save(k); await registrarMov('importacao_erp', k, `${n} item(ns)`); }
+  draw();
+  $('msg').textContent = `${n} item(ns) importado(s); ${bad} código(s) fora da lista.`;
+};
+
+$('send').onclick = async () => {
+  if (!user) return;
+  const k = key(), o = doc(k);
+  const list = D.op.filter(([id, w]) => o.ok[id] && calc(id, w).sep && cdQ(id));
+  if (!list.length){ $('msg').textContent = 'Marque itens como Separado primeiro.'; return; }
+  if (!armed){
+    armed = true; $('send').textContent = `Toque de novo: enviar ${list.length} item(ns)`;
+    setTimeout(() => { armed = false; $('send').textContent = 'Confirmar envio dos separados'; }, 5000);
+    return;
+  }
+  armed = false; $('send').textContent = 'Confirmar envio dos separados';
+  const resumo = [];
+  for (const [id, w] of list){
+    const q = Math.min(calc(id, w).sep, cdQ(id));
+    doc('cd').q[id] = cdQ(id) - q;
+    o.q[id] = (o.q[id] || 0) + q;
+    delete o.ok[id];
+    resumo.push(`${id}:${q}`);
+  }
+  await save('cd'); await save(k);
+  await registrarMov('envio_cd', k, resumo.join(', '));
+  draw();
+};
+
+$('clr').onclick = async () => {
+  if (!user) return;
+  const k = key(), name = D.cities[$('city').value][0];
+  if (wipe !== k){
+    wipe = k; $('clr').textContent = 'Toque de novo para apagar: ' + name;
+    setTimeout(() => { wipe = ''; $('clr').textContent = 'Apagar saldos da cidade'; }, 5000);
+    return;
+  }
+  wipe = ''; $('clr').textContent = 'Apagar saldos da cidade';
+  S[k] = { q: {}, ok: {} }; $('erp').value = '';
+  await save(k); await registrarMov('limpar_saldo', k, name);
+  draw();
+};
+
+$('pdf').onclick = () => {
+  if (!window.jspdf) return;
+  const c = D.cities[$('city').value], rows = [];
+  const sortedOp = [...D.op].sort((a, b) => compareByName(a[0], b[0]));
+  for (const [id, w] of sortedOp){
+    const x = calc(id, w);
+    if (!x.sep) continue;
+    const cd = cdQ(id);
+    rows.push([id, itemName(id), `${x.sep} ${D.cd[id]?.[2] || ''}`, cd == null ? 'não consta' : cd, '[  ]', !cd ? '[X] sem estoque' : cd < x.sep ? `[  ] falta ${x.sep - cd}` : '[  ]']);
+  }
+  if (!rows.length){ $('msg').textContent = 'Nada para separar neste filtro.'; return; }
+  const P = new window.jspdf.jsPDF();
+  P.setFontSize(14); P.text('Separação de materiais - ' + c[0], 14, 15);
+  P.setFontSize(10); P.text(`Data: ${new Date().toLocaleDateString('pt-BR')} · Itens: ${rows.length}`, 14, 22);
+  P.autoTable({ startY: 27, head: [['ID','Produto','Separar','CD','Separado','Pendente']], body: rows, theme: 'grid', styles: { fontSize: 8 }, headStyles: { fillColor: [15,107,79] } });
+  const y = Math.min(P.lastAutoTable.finalY + 18, 280);
+  P.text('Separado por: ______________________   Conferido por: ______________________', 14, y);
+  P.save(`separacao-${slug(c[0])}.pdf`);
+};
+
+$('loginBtn').onclick = async () => {
+  if (!sb){ $('msg').textContent = 'Defina SUPABASE_URL e SUPABASE_ANON_KEY no código.'; return; }
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  $('msg').textContent = error ? 'Falha no login: ' + error.message : 'Conectado.';
+};
+$('logoutBtn').onclick = async () => { if (sb) await sb.auth.signOut(); };
+
+$('tu').onclick = () => { tab = 'u'; draw(); };
+$('tc').onclick = () => { tab = 'cd'; draw(); };
+$('city').onchange = draw;
+$('low').onchange = draw;
+$('miss').onchange = draw;
+$('search').oninput = draw;
+
+(async () => {
+  if (!sb){ $('msg').textContent = 'Modo demonstração: configure o Supabase para ativar login e gravação.'; return; }
+  const { data } = await sb.auth.getSession();
+  user = data.session?.user || null;
+  updateAuthUI();
+  sb.auth.onAuthStateChange((_e, sess) => { user = sess?.user || null; updateAuthUI(); });
+})();
+
+function updateAuthUI(){
+  $('authBox').hidden = !!user;
+  $('appBox').hidden = !user;
+  $('userInfo').textContent = user ? `Usuário: ${user.email}` : '';
+  if (user){ $('msg').textContent = 'Autenticado.'; loadAll(); }
+}
+</script>
+</body>
+</html>
