@@ -128,7 +128,11 @@ const key = () => {
   return k;
 };
 const doc = k => S[k] || (S[k] = { q: {}, ok: {} });
-const cdQ = id => doc('cd').q[id] ?? D.cd[id]?.[1] ?? null;
+const cdQ = id => {
+  const fromState = S.cd?.q?.[id];
+  if (fromState != null) return fromState;
+  return D.cd[id]?.[1] ?? null;
+};
 
 function calc(id, w){
   const c = D.cities[$('city').value];
@@ -336,7 +340,9 @@ function draw(){
     const d = el('div', null, 'it'), r = el('div', null, 'r'), inp = el('input');
     d.append(el('div', `${id} · ${name}`), r);
     inp.type = 'number'; inp.min = 0; inp.disabled = !user;
-    inp.value = (u ? x.s : cdQ(id)) ?? ''; inp.placeholder = 'saldo';
+    const currentSaldo = u ? doc(key()).q[id] : cdQ(id);
+    inp.value = currentSaldo ?? '';
+    inp.placeholder = 'saldo';
     inp.onchange = async () => {
       const q = doc(key()).q;
       if (inp.value === '') delete q[id]; else q[id] = Math.max(0, +inp.value);
@@ -447,8 +453,16 @@ $('loginBtn').onclick = async () => {
 };
 $('logoutBtn').onclick = async () => { if (sb) await sb.auth.signOut(); };
 
-$('tu').onclick = () => { tab = 'u'; draw(); };
-$('tc').onclick = () => { tab = 'cd'; draw(); };
+$('tu').onclick = () => {
+  tab = 'u';
+  $('msg').textContent = `Visualizando unidade: ${D.cities[$('city').value][0]}`;
+  draw();
+};
+$('tc').onclick = () => {
+  tab = 'cd';
+  $('msg').textContent = 'Visualizando saldo do CD Livramento';
+  draw();
+};
 $('city').onchange = draw;
 $('low').onchange = draw;
 $('miss').onchange = draw;
