@@ -211,6 +211,7 @@ async function syncFromSheets(){
     ]);
 
     let updatedParts = [];
+    let cdUpdated = false;
 
     if (opRows && opRows.length > 1){
       const newOp = [];
@@ -255,7 +256,16 @@ async function syncFromSheets(){
         newCd[id] = [nome || D.names[id] || '', qtd, un];
         if (nome && !D.names[id]) D.names[id] = nome;
       }
-      if (Object.keys(newCd).length){ D.cd = newCd; updatedParts.push(`cd(${Object.keys(newCd).length})`); }
+      if (Object.keys(newCd).length){
+        D.cd = newCd;
+        const cdDoc = doc('cd');
+        cdDoc.q = {};
+        for (const [id, info] of Object.entries(newCd)){
+          cdDoc.q[id] = info[1];
+        }
+        cdUpdated = true;
+        updatedParts.push(`cd(${Object.keys(newCd).length})`);
+      }
     }
 
     if (cityRows && cityRows.length > 1){
@@ -267,6 +277,10 @@ async function syncFromSheets(){
         newCities.push([nome, parseNum(row[1]), parseNum(row[2])]);
       }
       if (newCities.length){ D.cities = newCities; fill(); updatedParts.push(`unidades(${newCities.length})`); }
+    }
+
+    if (updatedParts.length && cdUpdated && user){
+      await save('cd');
     }
 
     const hora = new Date().toLocaleTimeString('pt-BR');
